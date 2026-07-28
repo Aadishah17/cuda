@@ -3,12 +3,40 @@
 #include <cuda_dl/core/cuda_error.cuh>
 #include <cuda_dl/core/device_tensor.cuh>
 #include <cuda_dl/core/launch_config.cuh>
+#include <cuda_dl/ops/cast_ops.cuh>
+#include <cuda_dl/ops/wmma_gemm.cuh>
 
 #include <cstddef>
 #include <stdexcept>
 
 namespace cuda_dl::ops {
 namespace detail {
+
+template <bool TransLHS, bool TransRHS>
+static __global__ void gemm_naive_kernel(
+    const float* const lhs,
+    const float* const rhs,
+    float* const output,
+    const std::size_t M,
+    const std::size_t K,
+    const std::size_t N)
+{
+    const std::size_t col = (blockIdx.x * blockDim.x) + threadIdx.x;
+    const std::size_t row = (blockIdx.y * blockDim.y) + threadIdx.y;
+
+    if (row >= M || col >= N) {
+        return;
+    }
+
+    float sum = 0.0F;
+    for (std::size_t k = 0; k < K; ++k) {
+        const std::size_t lhs_idx = TransLHS ? ((k * M) + row) : ((row * K) + k);
+        const std::size_t rhs_idx = TransRHS ? ((col * K) + k) : ((k * N) + col);
+        sum += lhs[lhs_idx] * rhs[rhs_idx];
+    }
+
+    output[(row * N) + col] = sum;
+}
 
 // Tiled Shared-Memory Matrix Multiplication supporting on-the-fly transposing
 template <bool TransLHS, bool TransRHS>
@@ -112,18 +140,23 @@ static __global__ void add_bias_kernel(
 
 } // namespace detail
 
-// High-level GEMM operator wrapper
+// High-level GEMM operator wrapper supporting mixed precision
 template <bool TransLHS = false, bool TransRHS = false>
 inline cuda_dl::core::DeviceTensor gemm(
     const cuda_dl::core::DeviceTensor& lhs,
     const cuda_dl::core::DeviceTensor& rhs,
+    const MatMulImpl impl,
     cudaStream_t stream = nullptr)
 {
-    if (lhs.dtype() != rhs.dtype()) {
-        throw std::invalid_argument("gemm requires tensors with matching dtypes");
-    }
     if (lhs.rank() != 2 || rhs.rank() != 2) {
         throw std::invalid_argument("gemm requires rank-2 tensors");
+    }
+
+    if (lhs.dtype() != rhs.dtype()) {
+        const cuda_dl::core::DType compute_dtype = cuda_dl::core::promote_dtypes(lhs.dtype(), rhs.dtype());
+        const cuda_dl::core::DeviceTensor cast_lhs = cast_tensor(lhs, compute_dtype, stream);
+        const cuda_dl::core::DeviceTensor cast_rhs = cast_tensor(rhs, compute_dtype, stream);
+        return gemm<TransLHS, TransRHS>(cast_lhs, cast_rhs, impl, stream);
     }
 
     const std::size_t lhs_r = lhs.shape().dimension(0);
@@ -140,29 +173,70 @@ inline cuda_dl::core::DeviceTensor gemm(
         throw std::invalid_argument("gemm inner dimensions mismatch");
     }
 
-    cuda_dl::core::DeviceTensor output({M, N}, lhs.dtype());
+    using cuda_dl::core::DType;
+    const DType dtype = lhs.dtype();
+    cuda_dl::core::DeviceTensor output({M, N}, dtype);
     if (output.element_count() == 0) {
         return output;
     }
 
-    // Tiled shared memory kernel requires 16x16 threads blocks
-    constexpr int tile_size = 16;
-    const dim3 threads(tile_size, tile_size);
-    const dim3 blocks(
-        static_cast<unsigned int>((N + tile_size - 1) / tile_size),
-        static_cast<unsigned int>((M + tile_size - 1) / tile_size)
-    );
+    if (impl == MatMulImpl::WMMA) {
+        if (dtype == DType::Float32) {
+            detail::launch_wmma_gemm<TransLHS, TransRHS, __half, float, float>(
+                lhs.data<float>(), rhs.data<float>(), output.data<float>(), M, K1, N, stream);
+        } else if (dtype == DType::Float16) {
+            detail::launch_wmma_gemm<TransLHS, TransRHS, __half, __half, __half>(
+                lhs.data<__half>(), rhs.data<__half>(), output.data<__half>(), M, K1, N, stream);
+        } else if (dtype == DType::BFloat16) {
+            detail::launch_wmma_gemm<TransLHS, TransRHS, __nv_bfloat16, __nv_bfloat16, __nv_bfloat16>(
+                lhs.data<__nv_bfloat16>(), rhs.data<__nv_bfloat16>(), output.data<__nv_bfloat16>(), M, K1, N, stream);
+        }
+        CUDADL_CUDA_CHECK_LAST_KERNEL("wmma_gemm_kernel");
+    } else {
+        const cuda_dl::core::DeviceTensor fp32_lhs = (dtype == DType::Float32) ? lhs.clone() : cast_tensor(lhs, DType::Float32, stream);
+        const cuda_dl::core::DeviceTensor fp32_rhs = (dtype == DType::Float32) ? rhs.clone() : cast_tensor(rhs, DType::Float32, stream);
+        cuda_dl::core::DeviceTensor fp32_out({M, N}, DType::Float32);
 
-    detail::gemm_kernel<TransLHS, TransRHS><<<blocks, threads, 0, stream>>>(
-        lhs.data(),
-        rhs.data(),
-        output.data(),
-        M,
-        K1,
-        N);
+        if (impl == MatMulImpl::Naive) {
+            const cuda_dl::core::LaunchConfig2D launch = cuda_dl::core::make_2d_launch_config(M, N);
+            const dim3 blocks(static_cast<unsigned int>(launch.blocks_x), static_cast<unsigned int>(launch.blocks_y));
+            const dim3 threads(static_cast<unsigned int>(launch.threads_x), static_cast<unsigned int>(launch.threads_y));
 
-    CUDADL_CUDA_CHECK_LAST_KERNEL("gemm_kernel");
+            detail::gemm_naive_kernel<TransLHS, TransRHS><<<blocks, threads, 0, stream>>>(
+                fp32_lhs.data<float>(), fp32_rhs.data<float>(), fp32_out.data<float>(), M, K1, N);
+            CUDADL_CUDA_CHECK_LAST_KERNEL("gemm_naive_kernel");
+        } else {
+            constexpr int tile_size = 16;
+            const dim3 threads(tile_size, tile_size);
+            const dim3 blocks(
+                static_cast<unsigned int>((N + tile_size - 1) / tile_size),
+                static_cast<unsigned int>((M + tile_size - 1) / tile_size)
+            );
+
+            detail::gemm_kernel<TransLHS, TransRHS><<<blocks, threads, 0, stream>>>(
+                fp32_lhs.data<float>(), fp32_rhs.data<float>(), fp32_out.data<float>(), M, K1, N);
+            CUDADL_CUDA_CHECK_LAST_KERNEL("gemm_kernel");
+        }
+
+        if (dtype == DType::Float32) {
+            return fp32_out;
+        }
+        return cast_tensor(fp32_out, dtype, stream);
+    }
+
     return output;
+}
+
+template <bool TransLHS = false, bool TransRHS = false>
+inline cuda_dl::core::DeviceTensor gemm(
+    const cuda_dl::core::DeviceTensor& lhs,
+    const cuda_dl::core::DeviceTensor& rhs,
+    cudaStream_t stream = nullptr)
+{
+    const MatMulImpl default_impl = (lhs.dtype() == cuda_dl::core::DType::Float16 || lhs.dtype() == cuda_dl::core::DType::BFloat16)
+        ? MatMulImpl::WMMA
+        : MatMulImpl::SharedMemory;
+    return gemm<TransLHS, TransRHS>(lhs, rhs, default_impl, stream);
 }
 
 // Fully Connected (Linear) Forward Pass: Y = X * W^T + b

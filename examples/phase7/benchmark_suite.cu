@@ -1,6 +1,7 @@
 #include <cuda_dl/core/cuda_error.cuh>
-#include <cuda_dl/core/device_tensor.cuh>
 #include <cuda_dl/core/cuda_event_timer.cuh>
+#include <cuda_dl/core/cuda_stream.cuh>
+#include <cuda_dl/core/device_tensor.cuh>
 #include <cuda_dl/ops/linear.cuh>
 #include <cuda_dl/ops/tensor_ops.cuh>
 
@@ -17,55 +18,75 @@ void run_gemm_benchmark()
     using cuda_dl::core::DType;
     using cuda_dl::core::CudaEvent;
     using cuda_dl::core::elapsed_milliseconds;
+    using cuda_dl::ops::MatMulImpl;
 
-    // Benchmark matrix size
-    constexpr std::size_t M = 1024;
-    constexpr std::size_t K = 1024;
-    constexpr std::size_t N = 1024;
+    const std::vector<std::size_t> sizes = {512, 1024, 2048};
 
-    std::cout << "Matrix sizes: A[" << M << "x" << K << "] * B[" << K << "x" << N << "]" << std::endl;
+    for (const std::size_t dim : sizes) {
+        const std::size_t M = dim;
+        const std::size_t K = dim;
+        const std::size_t N = dim;
 
-    DeviceTensor A({M, K}, DType::Float32);
-    DeviceTensor B({K, N}, DType::Float32);
-    A.zero();
-    B.zero();
+        std::cout << "\nMatrix sizes: A[" << M << "x" << K << "] * B[" << K << "x" << N << "]" << std::endl;
 
-    // Warm-up
-    for (int i = 0; i < 5; ++i) {
-        auto temp1 = cuda_dl::ops::matmul(A, B);
-        auto temp2 = cuda_dl::ops::gemm<false, false>(A, B);
+        DeviceTensor A({M, K}, DType::Float32);
+        DeviceTensor B({K, N}, DType::Float32);
+        A.zero();
+        B.zero();
+
+        // Warm-up
+        for (int i = 0; i < 3; ++i) {
+            auto temp1 = cuda_dl::ops::gemm<false, false>(A, B, MatMulImpl::Naive);
+            auto temp2 = cuda_dl::ops::gemm<false, false>(A, B, MatMulImpl::SharedMemory);
+            auto temp3 = cuda_dl::ops::gemm<false, false>(A, B, MatMulImpl::WMMA);
+        }
+        CUDADL_CUDA_SYNCHRONIZE("warmup completion");
+
+        constexpr int iterations = 10;
+
+        // 1. Naive MatMul
+        CudaEvent start_naive, stop_naive;
+        start_naive.record();
+        for (int i = 0; i < iterations; ++i) {
+            auto out = cuda_dl::ops::gemm<false, false>(A, B, MatMulImpl::Naive);
+        }
+        stop_naive.record();
+        stop_naive.synchronize();
+        float time_naive_ms = elapsed_milliseconds(start_naive, stop_naive) / static_cast<float>(iterations);
+
+        // 2. Shared Memory Tiled GEMM
+        CudaEvent start_tiled, stop_tiled;
+        start_tiled.record();
+        for (int i = 0; i < iterations; ++i) {
+            auto out = cuda_dl::ops::gemm<false, false>(A, B, MatMulImpl::SharedMemory);
+        }
+        stop_tiled.record();
+        stop_tiled.synchronize();
+        float time_tiled_ms = elapsed_milliseconds(start_tiled, stop_tiled) / static_cast<float>(iterations);
+
+        // 3. Tensor Core WMMA GEMM
+        CudaEvent start_wmma, stop_wmma;
+        start_wmma.record();
+        for (int i = 0; i < iterations; ++i) {
+            auto out = cuda_dl::ops::gemm<false, false>(A, B, MatMulImpl::WMMA);
+        }
+        stop_wmma.record();
+        stop_wmma.synchronize();
+        float time_wmma_ms = elapsed_milliseconds(start_wmma, stop_wmma) / static_cast<float>(iterations);
+
+        // Calculate GFLOPS: 2 * M * N * K operations
+        double ops = 2.0 * static_cast<double>(M) * static_cast<double>(N) * static_cast<double>(K);
+        double gflops_naive = (ops / (time_naive_ms * 1.0e-3)) / 1.0e9;
+        double gflops_tiled = (ops / (time_tiled_ms * 1.0e-3)) / 1.0e9;
+        double gflops_wmma  = (ops / (time_wmma_ms  * 1.0e-3)) / 1.0e9;
+
+        std::cout << "  1. Naive GEMM:       " << time_naive_ms << " ms (" << gflops_naive << " GFLOPS)" << std::endl;
+        std::cout << "  2. Shared Memory:    " << time_tiled_ms << " ms (" << gflops_tiled << " GFLOPS, "
+                  << (time_naive_ms / time_tiled_ms) << "x vs Naive)" << std::endl;
+        std::cout << "  3. Tensor Core WMMA: " << time_wmma_ms  << " ms (" << gflops_wmma  << " GFLOPS, "
+                  << (time_naive_ms / time_wmma_ms)  << "x vs Naive, "
+                  << (time_tiled_ms / time_wmma_ms) << "x vs Shared Mem)" << std::endl;
     }
-    CUDADL_CUDA_SYNCHRONIZE("warmup completion");
-
-    // 1. Naive MatMul
-    constexpr int iterations = 20;
-    CudaEvent start_naive, stop_naive;
-    start_naive.record();
-    for (int i = 0; i < iterations; ++i) {
-        auto out = cuda_dl::ops::matmul(A, B);
-    }
-    stop_naive.record();
-    stop_naive.synchronize();
-    float time_naive_ms = elapsed_milliseconds(start_naive, stop_naive) / static_cast<float>(iterations);
-
-    // 2. Tiled GEMM
-    CudaEvent start_tiled, stop_tiled;
-    start_tiled.record();
-    for (int i = 0; i < iterations; ++i) {
-        auto out = cuda_dl::ops::gemm<false, false>(A, B);
-    }
-    stop_tiled.record();
-    stop_tiled.synchronize();
-    float time_tiled_ms = elapsed_milliseconds(start_tiled, stop_tiled) / static_cast<float>(iterations);
-
-    // Calculate GFLOPS: 2 * M * N * K operations
-    double ops = 2.0 * static_cast<double>(M) * static_cast<double>(N) * static_cast<double>(K);
-    double gflops_naive = (ops / (time_naive_ms * 1.0e-3)) / 1.0e9;
-    double gflops_tiled = (ops / (time_tiled_ms * 1.0e-3)) / 1.0e9;
-
-    std::cout << "  Naive MatMul: " << time_naive_ms << " ms (" << gflops_naive << " GFLOPS)" << std::endl;
-    std::cout << "  Tiled GEMM:   " << time_tiled_ms << " ms (" << gflops_tiled << " GFLOPS)" << std::endl;
-    std::cout << "  Speedup:      " << (time_naive_ms / time_tiled_ms) << "x" << std::endl;
 }
 
 void run_stream_benchmark()
@@ -74,6 +95,7 @@ void run_stream_benchmark()
     using cuda_dl::core::DeviceTensor;
     using cuda_dl::core::DType;
     using cuda_dl::core::CudaEvent;
+    using cuda_dl::core::CudaStream;
     using cuda_dl::core::elapsed_milliseconds;
 
     constexpr std::size_t M = 256;
@@ -84,16 +106,15 @@ void run_stream_benchmark()
     A.zero();
     B.zero();
 
-    // Create custom streams
-    cudaStream_t stream1, stream2;
-    CUDADL_CUDA_CHECK(cudaStreamCreate(&stream1));
-    CUDADL_CUDA_CHECK(cudaStreamCreate(&stream2));
+    // Create RAII custom streams
+    CudaStream stream1;
+    CudaStream stream2;
 
     // Warm-up
     for (int i = 0; i < 5; ++i) {
         auto temp = cuda_dl::ops::gemm<false, false>(A, B, stream1);
     }
-    CUDADL_CUDA_SYNCHRONIZE("warmup completion");
+    stream1.synchronize();
 
     // 1. Sequential Execution on Default Stream
     CudaEvent start_seq, stop_seq;
@@ -120,9 +141,6 @@ void run_stream_benchmark()
     std::cout << "  Sequential (default stream):   " << time_seq_ms << " ms" << std::endl;
     std::cout << "  Concurrent (separate streams): " << time_con_ms << " ms" << std::endl;
     std::cout << "  Overlap Efficiency:            " << (time_seq_ms / time_con_ms) << "x" << std::endl;
-
-    CUDADL_CUDA_CHECK(cudaStreamDestroy(stream1));
-    CUDADL_CUDA_CHECK(cudaStreamDestroy(stream2));
 }
 
 } // namespace

@@ -3,6 +3,9 @@
 #include <cuda_dl/core/cuda_error.cuh>
 #include <cuda_dl/core/device_tensor.cuh>
 #include <cuda_dl/core/launch_config.cuh>
+#include <cuda_dl/ops/cast_ops.cuh>
+#include <cuda_dl/ops/linear.cuh>
+#include <cuda_dl/ops/wmma_gemm.cuh>
 
 #include <cstddef>
 #include <stdexcept>
@@ -135,33 +138,45 @@ inline cuda_dl::core::DeviceTensor binary_elementwise(
     const char* const kernel_name,
     cudaStream_t stream = nullptr)
 {
+    using cuda_dl::core::DType;
     if (lhs.dtype() != rhs.dtype()) {
-        throw std::invalid_argument("binary tensor operation requires tensors with matching dtypes");
+        const DType compute_dtype = cuda_dl::core::promote_dtypes(lhs.dtype(), rhs.dtype());
+        const cuda_dl::core::DeviceTensor cast_lhs = cast_tensor(lhs, compute_dtype, stream);
+        const cuda_dl::core::DeviceTensor cast_rhs = cast_tensor(rhs, compute_dtype, stream);
+        return binary_elementwise<Operation>(cast_lhs, cast_rhs, kernel_name, stream);
     }
 
     const cuda_dl::core::TensorShape output_shape = cuda_dl::core::broadcast_shapes(lhs.shape(), rhs.shape());
+    const DType dtype = lhs.dtype();
 
-    cuda_dl::core::DeviceTensor output(cuda_dl::core::Tensor(output_shape, lhs.dtype()));
+    if (dtype == DType::Float32) {
+        cuda_dl::core::DeviceTensor output(cuda_dl::core::Tensor(output_shape, dtype));
+        if (output.element_count() == 0) {
+            return output;
+        }
 
-    if (output.element_count() == 0) {
+        const detail::BroadcastConfig broadcast = detail::make_broadcast_config(
+            lhs.shape(),
+            rhs.shape(),
+            output.shape());
+        const cuda_dl::core::LaunchConfig1D launch = cuda_dl::core::make_1d_launch_config(output.element_count());
+
+        detail::binary_broadcast_kernel<Operation><<<launch.blocks_per_grid, launch.threads_per_block, 0, stream>>>(
+            lhs.data<float>(),
+            rhs.data<float>(),
+            output.data<float>(),
+            output.element_count(),
+            broadcast);
+
+        CUDADL_CUDA_CHECK_LAST_KERNEL(kernel_name);
         return output;
     }
 
-    const detail::BroadcastConfig broadcast = detail::make_broadcast_config(
-        lhs.shape(),
-        rhs.shape(),
-        output.shape());
-    const cuda_dl::core::LaunchConfig1D launch = cuda_dl::core::make_1d_launch_config(output.element_count());
-
-    detail::binary_broadcast_kernel<Operation><<<launch.blocks_per_grid, launch.threads_per_block, 0, stream>>>(
-        lhs.data(),
-        rhs.data(),
-        output.data(),
-        output.element_count(),
-        broadcast);
-
-    CUDADL_CUDA_CHECK_LAST_KERNEL(kernel_name);
-    return output;
+    // For FP16 or BF16 binary elementwise, compute in FP32 and cast to output dtype
+    const cuda_dl::core::DeviceTensor fp32_lhs = cast_tensor(lhs, DType::Float32, stream);
+    const cuda_dl::core::DeviceTensor fp32_rhs = cast_tensor(rhs, DType::Float32, stream);
+    const cuda_dl::core::DeviceTensor fp32_out = binary_elementwise<Operation>(fp32_lhs, fp32_rhs, kernel_name, stream);
+    return cast_tensor(fp32_out, dtype, stream);
 }
 
 inline cuda_dl::core::DeviceTensor add(
@@ -218,45 +233,21 @@ static __global__ void matmul_naive_kernel(
 inline cuda_dl::core::DeviceTensor matmul(
     const cuda_dl::core::DeviceTensor& lhs,
     const cuda_dl::core::DeviceTensor& rhs,
+    const MatMulImpl impl,
     cudaStream_t stream = nullptr)
 {
-    if (lhs.dtype() != rhs.dtype()) {
-        throw std::invalid_argument("matmul requires tensors with matching dtypes");
-    }
+    return gemm<false, false>(lhs, rhs, impl, stream);
+}
 
-    if (lhs.rank() != 2 || rhs.rank() != 2) {
-        throw std::invalid_argument("matmul currently requires rank-2 tensors");
-    }
-
-    const std::size_t rows = lhs.shape().dimension(0);
-    const std::size_t shared = lhs.shape().dimension(1);
-    const std::size_t rhs_rows = rhs.shape().dimension(0);
-    const std::size_t columns = rhs.shape().dimension(1);
-
-    if (shared != rhs_rows) {
-        throw std::invalid_argument("matmul inner dimensions do not match");
-    }
-
-    cuda_dl::core::DeviceTensor output({rows, columns}, lhs.dtype());
-
-    if (output.element_count() == 0) {
-        return output;
-    }
-
-    const cuda_dl::core::LaunchConfig2D launch = cuda_dl::core::make_2d_launch_config(rows, columns);
-    const dim3 blocks(static_cast<unsigned int>(launch.blocks_x), static_cast<unsigned int>(launch.blocks_y));
-    const dim3 threads(static_cast<unsigned int>(launch.threads_x), static_cast<unsigned int>(launch.threads_y));
-
-    detail::matmul_naive_kernel<<<blocks, threads, 0, stream>>>(
-        lhs.data(),
-        rhs.data(),
-        output.data(),
-        rows,
-        shared,
-        columns);
-
-    CUDADL_CUDA_CHECK_LAST_KERNEL("matmul_naive_kernel");
-    return output;
+inline cuda_dl::core::DeviceTensor matmul(
+    const cuda_dl::core::DeviceTensor& lhs,
+    const cuda_dl::core::DeviceTensor& rhs,
+    cudaStream_t stream = nullptr)
+{
+    const MatMulImpl default_impl = (lhs.dtype() == cuda_dl::core::DType::Float16 || lhs.dtype() == cuda_dl::core::DType::BFloat16)
+        ? MatMulImpl::WMMA
+        : MatMulImpl::SharedMemory;
+    return matmul(lhs, rhs, default_impl, stream);
 }
 
 } // namespace cuda_dl::ops

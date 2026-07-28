@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cuda_dl/core/cuda_error.cuh>
+#include <cuda_dl/core/host_pinned_buffer.cuh>
 
 #include <cuda_runtime.h>
 
@@ -103,6 +104,26 @@ public:
         CUDADL_CUDA_CHECK(cudaMemcpy(data_, source, checked_size_bytes(element_count), cudaMemcpyHostToDevice));
     }
 
+    void copy_from_host_async(const T* source, const std::size_t element_count, cudaStream_t stream)
+    {
+        validate_copy(source, element_count, "copy_from_host_async");
+        if (element_count == 0) {
+            return;
+        }
+
+        CUDADL_CUDA_CHECK(cudaMemcpyAsync(data_, source, checked_size_bytes(element_count), cudaMemcpyHostToDevice, stream));
+    }
+
+    void copy_from_pinned(const HostPinnedBuffer<T>& source)
+    {
+        copy_from_host(source.get(), source.size());
+    }
+
+    void copy_from_pinned_async(const HostPinnedBuffer<T>& source, cudaStream_t stream)
+    {
+        copy_from_host_async(source.get(), source.size(), stream);
+    }
+
     void copy_to_host(T* destination, const std::size_t element_count) const
     {
         validate_copy(destination, element_count, "copy_to_host");
@@ -111,6 +132,26 @@ public:
         }
 
         CUDADL_CUDA_CHECK(cudaMemcpy(destination, data_, checked_size_bytes(element_count), cudaMemcpyDeviceToHost));
+    }
+
+    void copy_to_host_async(T* destination, const std::size_t element_count, cudaStream_t stream) const
+    {
+        validate_copy(destination, element_count, "copy_to_host_async");
+        if (element_count == 0) {
+            return;
+        }
+
+        CUDADL_CUDA_CHECK(cudaMemcpyAsync(destination, data_, checked_size_bytes(element_count), cudaMemcpyDeviceToHost, stream));
+    }
+
+    void copy_to_pinned(HostPinnedBuffer<T>& destination) const
+    {
+        copy_to_host(destination.get(), destination.size());
+    }
+
+    void copy_to_pinned_async(HostPinnedBuffer<T>& destination, cudaStream_t stream) const
+    {
+        copy_to_host_async(destination.get(), destination.size(), stream);
     }
 
     void zero()

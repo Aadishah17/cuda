@@ -13,6 +13,8 @@ namespace cuda_dl::core {
 
 enum class DType {
     Float32,
+    Float16,
+    BFloat16,
 };
 
 inline std::size_t dtype_size_bytes(const DType dtype)
@@ -20,6 +22,9 @@ inline std::size_t dtype_size_bytes(const DType dtype)
     switch (dtype) {
     case DType::Float32:
         return sizeof(float);
+    case DType::Float16:
+    case DType::BFloat16:
+        return 2;
     }
 
     throw std::invalid_argument("unsupported tensor dtype");
@@ -30,9 +35,24 @@ inline const char* dtype_name(const DType dtype)
     switch (dtype) {
     case DType::Float32:
         return "float32";
+    case DType::Float16:
+        return "float16";
+    case DType::BFloat16:
+        return "bfloat16";
     }
 
     return "unknown";
+}
+
+inline DType promote_dtypes(const DType lhs, const DType rhs)
+{
+    if (lhs == rhs) {
+        return lhs;
+    }
+    if (lhs == DType::Float32 || rhs == DType::Float32) {
+        return DType::Float32;
+    }
+    return DType::Float32;
 }
 
 class TensorShape {

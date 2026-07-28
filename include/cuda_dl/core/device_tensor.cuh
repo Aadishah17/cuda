@@ -14,11 +14,8 @@ class DeviceTensor {
 public:
     explicit DeviceTensor(Tensor metadata)
         : metadata_(std::move(metadata))
-        , storage_(metadata_.element_count())
+        , storage_(metadata_.bytes())
     {
-        if (metadata_.dtype() != DType::Float32) {
-            throw std::invalid_argument("DeviceTensor currently supports float32 tensors only");
-        }
     }
 
     DeviceTensor(TensorShape shape, const DType dtype)
@@ -67,24 +64,74 @@ public:
         return metadata_.bytes();
     }
 
+    template <typename T>
+    T* data() noexcept
+    {
+        return reinterpret_cast<T*>(storage_.get());
+    }
+
+    template <typename T>
+    const T* data() const noexcept
+    {
+        return reinterpret_cast<const T*>(storage_.get());
+    }
+
     float* data() noexcept
     {
-        return storage_.get();
+        return reinterpret_cast<float*>(storage_.get());
     }
 
     const float* data() const noexcept
     {
-        return storage_.get();
+        return reinterpret_cast<const float*>(storage_.get());
     }
 
-    void copy_from_host(const float* source, const std::size_t element_count)
+    template <typename T = float>
+    void copy_from_host(const T* source, const std::size_t element_count)
     {
-        storage_.copy_from_host(source, element_count);
+        if (element_count * sizeof(T) > bytes()) {
+            throw std::length_error("copy_from_host exceeds DeviceTensor byte capacity");
+        }
+        if (element_count > 0 && source == nullptr) {
+            throw std::invalid_argument("copy_from_host received null host pointer");
+        }
+        CUDADL_CUDA_CHECK(cudaMemcpy(storage_.get(), source, element_count * sizeof(T), cudaMemcpyHostToDevice));
     }
 
-    void copy_to_host(float* destination, const std::size_t element_count) const
+    template <typename T = float>
+    void copy_from_host_async(const T* source, const std::size_t element_count, cudaStream_t stream)
     {
-        storage_.copy_to_host(destination, element_count);
+        if (element_count * sizeof(T) > bytes()) {
+            throw std::length_error("copy_from_host_async exceeds DeviceTensor byte capacity");
+        }
+        if (element_count > 0 && source == nullptr) {
+            throw std::invalid_argument("copy_from_host_async received null host pointer");
+        }
+        CUDADL_CUDA_CHECK(cudaMemcpyAsync(storage_.get(), source, element_count * sizeof(T), cudaMemcpyHostToDevice, stream));
+    }
+
+    template <typename T = float>
+    void copy_to_host(T* destination, const std::size_t element_count) const
+    {
+        if (element_count * sizeof(T) > bytes()) {
+            throw std::length_error("copy_to_host exceeds DeviceTensor byte capacity");
+        }
+        if (element_count > 0 && destination == nullptr) {
+            throw std::invalid_argument("copy_to_host received null host pointer");
+        }
+        CUDADL_CUDA_CHECK(cudaMemcpy(destination, storage_.get(), element_count * sizeof(T), cudaMemcpyDeviceToHost));
+    }
+
+    template <typename T = float>
+    void copy_to_host_async(T* destination, const std::size_t element_count, cudaStream_t stream) const
+    {
+        if (element_count * sizeof(T) > bytes()) {
+            throw std::length_error("copy_to_host_async exceeds DeviceTensor byte capacity");
+        }
+        if (element_count > 0 && destination == nullptr) {
+            throw std::invalid_argument("copy_to_host_async received null host pointer");
+        }
+        CUDADL_CUDA_CHECK(cudaMemcpyAsync(destination, storage_.get(), element_count * sizeof(T), cudaMemcpyDeviceToHost, stream));
     }
 
     void zero()
@@ -96,7 +143,7 @@ public:
     {
         DeviceTensor copy(metadata_);
         if (bytes() > 0) {
-            CUDADL_CUDA_CHECK(cudaMemcpy(copy.data(), data(), bytes(), cudaMemcpyDeviceToDevice));
+            CUDADL_CUDA_CHECK(cudaMemcpy(copy.data<void>(), data<void>(), bytes(), cudaMemcpyDeviceToDevice));
         }
         return copy;
     }
@@ -111,7 +158,7 @@ public:
 
 private:
     Tensor metadata_;
-    DeviceBuffer<float> storage_;
+    DeviceBuffer<std::uint8_t> storage_;
 };
 
 } // namespace cuda_dl::core
