@@ -18,13 +18,14 @@ public:
     {
     }
 
-    DeviceTensor(TensorShape shape, const DType dtype)
-        : DeviceTensor(Tensor(std::move(shape), dtype))
+    DeviceTensor(TensorShape shape, const DType dtype, cudaStream_t stream = nullptr, const bool use_pool = false)
+        : metadata_(std::move(shape), dtype)
+        , storage_(metadata_.bytes(), stream, use_pool)
     {
     }
 
-    DeviceTensor(std::initializer_list<std::size_t> dimensions, const DType dtype)
-        : DeviceTensor(TensorShape(dimensions), dtype)
+    DeviceTensor(std::initializer_list<std::size_t> dimensions, const DType dtype, cudaStream_t stream = nullptr, const bool use_pool = false)
+        : DeviceTensor(TensorShape(dimensions), dtype, stream, use_pool)
     {
     }
 

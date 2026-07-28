@@ -175,7 +175,7 @@ inline cuda_dl::core::DeviceTensor gemm(
 
     using cuda_dl::core::DType;
     const DType dtype = lhs.dtype();
-    cuda_dl::core::DeviceTensor output({M, N}, dtype);
+    cuda_dl::core::DeviceTensor output({M, N}, dtype, stream, true);
     if (output.element_count() == 0) {
         return output;
     }

@@ -150,7 +150,7 @@ inline cuda_dl::core::DeviceTensor binary_elementwise(
     const DType dtype = lhs.dtype();
 
     if (dtype == DType::Float32) {
-        cuda_dl::core::DeviceTensor output(cuda_dl::core::Tensor(output_shape, dtype));
+        cuda_dl::core::DeviceTensor output(output_shape, dtype, stream, true);
         if (output.element_count() == 0) {
             return output;
         }

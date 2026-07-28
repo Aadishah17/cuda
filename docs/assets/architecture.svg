@@ -1,0 +1,104 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 500 660" width="100%" height="100%">
+  <defs>
+    <!-- Dark Mode Background & Node Gradients -->
+    <linearGradient id="bgGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0d1117"/>
+      <stop offset="100%" stop-color="#161b22"/>
+    </linearGradient>
+
+    <!-- Node Gradients -->
+    <linearGradient id="appGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#1f6feb"/>
+      <stop offset="100%" stop-color="#388bfd"/>
+    </linearGradient>
+
+    <linearGradient id="tensorGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#238636"/>
+      <stop offset="100%" stop-color="#2ea043"/>
+    </linearGradient>
+
+    <linearGradient id="shapeGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#8957e5"/>
+      <stop offset="100%" stop-color="#a371f7"/>
+    </linearGradient>
+
+    <linearGradient id="bufferGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#d97706"/>
+      <stop offset="100%" stop-color="#f59e0b"/>
+    </linearGradient>
+
+    <linearGradient id="cudaGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#76b900"/>
+      <stop offset="100%" stop-color="#9bf000"/>
+    </linearGradient>
+
+    <linearGradient id="gpuGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#76b900"/>
+      <stop offset="100%" stop-color="#5a8d00"/>
+    </linearGradient>
+
+    <!-- Arrow Marker -->
+    <marker id="arrow" viewBox="0 0 10 10" refX="6" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 8 5 L 0 9 z" fill="#8b949e"/>
+    </marker>
+    <marker id="arrowNvidia" viewBox="0 0 10 10" refX="6" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 8 5 L 0 9 z" fill="#76b900"/>
+    </marker>
+
+    <!-- Glow Effect -->
+    <filter id="glow" x="-20%" y="-20%" width="140%" height="140%">
+      <feGaussianBlur stdDeviation="4" result="blur" />
+      <feComposite in="SourceGraphic" in2="blur" operator="over"/>
+    </filter>
+  </defs>
+
+  <!-- Background Box -->
+  <rect width="500" height="660" rx="16" fill="url(#bgGrad)" stroke="#30363d" stroke-width="2"/>
+
+  <!-- Title -->
+  <text x="250" y="42" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="18" font-weight="700" fill="#f0f6fc" text-anchor="middle" letter-spacing="1">CUDADL SYSTEM ARCHITECTURE</text>
+
+  <!-- Connecting Lines -->
+  <line x1="250" y1="120" x2="250" y2="154" stroke="#8b949e" stroke-width="2.5" marker-end="url(#arrow)"/>
+  <line x1="250" y1="210" x2="250" y2="244" stroke="#8b949e" stroke-width="2.5" marker-end="url(#arrow)"/>
+  <line x1="250" y1="300" x2="250" y2="334" stroke="#8b949e" stroke-width="2.5" marker-end="url(#arrow)"/>
+  <line x1="250" y1="390" x2="250" y2="424" stroke="#8b949e" stroke-width="2.5" marker-end="url(#arrow)"/>
+  <line x1="250" y1="480" x2="250" y2="514" stroke="#76b900" stroke-width="2.5" marker-end="url(#arrowNvidia)"/>
+
+  <!-- 1. Application Layer -->
+  <g transform="translate(100, 66)">
+    <rect width="300" height="54" rx="10" fill="url(#appGrad)" stroke="#58a6ff" stroke-width="1.5" filter="url(#glow)"/>
+    <text x="150" y="32" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="16" font-weight="600" fill="#ffffff" text-anchor="middle">Application Layer</text>
+  </g>
+
+  <!-- 2. DeviceTensor Layer -->
+  <g transform="translate(100, 156)">
+    <rect width="300" height="54" rx="10" fill="url(#tensorGrad)" stroke="#56d364" stroke-width="1.5"/>
+    <text x="150" y="32" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="16" font-weight="600" fill="#ffffff" text-anchor="middle">DeviceTensor</text>
+  </g>
+
+  <!-- 3. TensorShape Layer -->
+  <g transform="translate(100, 246)">
+    <rect width="300" height="54" rx="10" fill="url(#shapeGrad)" stroke="#bc8cff" stroke-width="1.5"/>
+    <text x="150" y="32" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="16" font-weight="600" fill="#ffffff" text-anchor="middle">TensorShape &amp; Metadata</text>
+  </g>
+
+  <!-- 4. DeviceBuffer Layer -->
+  <g transform="translate(100, 336)">
+    <rect width="300" height="54" rx="10" fill="url(#bufferGrad)" stroke="#fbbf24" stroke-width="1.5"/>
+    <text x="150" y="32" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="16" font-weight="600" fill="#ffffff" text-anchor="middle">DeviceBuffer &amp; GpuMemoryPool</text>
+  </g>
+
+  <!-- 5. CUDA Runtime Layer -->
+  <g transform="translate(100, 426)">
+    <rect width="300" height="54" rx="10" fill="url(#cudaGrad)" stroke="#9bf000" stroke-width="1.5"/>
+    <text x="150" y="32" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="16" font-weight="700" fill="#0d1117" text-anchor="middle">CUDA Runtime API</text>
+  </g>
+
+  <!-- 6. NVIDIA GPU Hardware Layer -->
+  <g transform="translate(100, 516)">
+    <rect width="300" height="64" rx="10" fill="url(#gpuGrad)" stroke="#76b900" stroke-width="2" filter="url(#glow)"/>
+    <text x="150" y="32" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="17" font-weight="800" fill="#ffffff" text-anchor="middle">NVIDIA GPU Hardware</text>
+    <text x="150" y="50" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="11" font-weight="500" fill="#e5fb9c" text-anchor="middle">Tensor Cores • Streaming Multiprocessors</text>
+  </g>
+</svg>

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cuda_dl/core/cuda_error.cuh>
+#include <cuda_dl/core/gpu_memory_pool.cuh>
 #include <cuda_dl/core/host_pinned_buffer.cuh>
 
 #include <cuda_runtime.h>
@@ -31,6 +32,25 @@ public:
         data_ = static_cast<T*>(allocation);
     }
 
+    DeviceBuffer(const std::size_t element_count, const cudaStream_t stream, const bool use_pool = true)
+        : element_count_(element_count)
+        , size_bytes_(checked_size_bytes(element_count))
+        , stream_(stream)
+        , is_pooled_(use_pool)
+    {
+        if (size_bytes_ == 0) {
+            return;
+        }
+
+        if (is_pooled_) {
+            data_ = static_cast<T*>(GpuMemoryPool::instance().allocate(size_bytes_, stream_));
+        } else {
+            void* allocation = nullptr;
+            CUDADL_CUDA_CHECK(cudaMalloc(&allocation, size_bytes_));
+            data_ = static_cast<T*>(allocation);
+        }
+    }
+
     DeviceBuffer(const DeviceBuffer&) = delete;
     DeviceBuffer& operator=(const DeviceBuffer&) = delete;
 
@@ -38,6 +58,8 @@ public:
         : data_(std::exchange(other.data_, nullptr))
         , element_count_(std::exchange(other.element_count_, 0))
         , size_bytes_(std::exchange(other.size_bytes_, 0))
+        , stream_(std::exchange(other.stream_, nullptr))
+        , is_pooled_(std::exchange(other.is_pooled_, false))
     {
     }
 
@@ -48,6 +70,8 @@ public:
             data_ = std::exchange(other.data_, nullptr);
             element_count_ = std::exchange(other.element_count_, 0);
             size_bytes_ = std::exchange(other.size_bytes_, 0);
+            stream_ = std::exchange(other.stream_, nullptr);
+            is_pooled_ = std::exchange(other.is_pooled_, false);
         }
 
         return *this;
@@ -81,6 +105,16 @@ public:
     bool empty() const noexcept
     {
         return element_count_ == 0;
+    }
+
+    bool is_pooled() const noexcept
+    {
+        return is_pooled_;
+    }
+
+    cudaStream_t stream() const noexcept
+    {
+        return stream_;
     }
 
     DeviceBuffer clone() const
@@ -190,7 +224,11 @@ private:
     void release() noexcept
     {
         if (data_ != nullptr) {
-            static_cast<void>(cudaFree(data_));
+            if (is_pooled_) {
+                GpuMemoryPool::instance().deallocate(data_, size_bytes_, stream_);
+            } else {
+                static_cast<void>(cudaFree(data_));
+            }
             data_ = nullptr;
         }
     }
@@ -198,6 +236,8 @@ private:
     T* data_{nullptr};
     std::size_t element_count_{0};
     std::size_t size_bytes_{0};
+    cudaStream_t stream_{nullptr};
+    bool is_pooled_{false};
 };
 
 } // namespace cuda_dl::core

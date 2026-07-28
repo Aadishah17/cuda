@@ -36,6 +36,8 @@ else()
     )
 endif()
 
+find_package(CUDAToolkit REQUIRED)
+
 function(add_cuda_example target_name source_file)
     add_executable(${target_name} ${source_file})
 
@@ -44,6 +46,12 @@ function(add_cuda_example target_name source_file)
         PRIVATE
             ${PROJECT_SOURCE_DIR}/include
             ${PROJECT_SOURCE_DIR}/examples/phase1
+    )
+
+    target_link_libraries(
+        ${target_name}
+        PRIVATE
+            CUDA::cublas
     )
 
     set_target_properties(
@@ -68,6 +76,13 @@ function(add_cpp_example target_name source_file)
         ${target_name}
         PRIVATE
             ${PROJECT_SOURCE_DIR}/include
+            ${CUDAToolkit_INCLUDE_DIRS}
+    )
+
+    target_link_libraries(
+        ${target_name}
+        PRIVATE
+            CUDA::toolkit
     )
 endfunction()
 
@@ -81,6 +96,9 @@ add_cuda_example(matmul_wmma examples/phase1/matmul_wmma.cu)
 add_cuda_example(cuda_error_handling examples/phase1/cuda_error_handling.cu)
 add_cuda_example(benchmarking examples/phase1/benchmarking.cu)
 add_cuda_example(stream_overlap_demo examples/phase1/stream_overlap_demo.cu)
+add_cuda_example(occupancy_launch_demo examples/phase1/occupancy_launch_demo.cu)
+add_cuda_example(cuda_graph_demo examples/phase1/cuda_graph_demo.cu)
+add_cuda_example(profiler_demo examples/phase1/profiler_demo.cu)
 
 add_cpp_example(tensor_metadata examples/phase2/tensor_metadata.cpp)
 add_cuda_example(gpu_memory_manager examples/phase2/gpu_memory_manager.cu)
@@ -91,12 +109,14 @@ add_cpp_example(cuda_utility_layer examples/phase2/cuda_utility_layer.cpp)
 add_cuda_example(tensor_binary_ops examples/phase2/tensor_binary_ops.cu)
 add_cuda_example(tensor_matmul examples/phase2/tensor_matmul.cu)
 add_cuda_example(mixed_precision_ops examples/phase2/mixed_precision_ops.cu)
+add_cuda_example(memory_pool_benchmark examples/phase2/memory_pool_benchmark.cu)
 
 add_cuda_example(activation_ops examples/phase3/activation_ops.cu)
 add_cuda_example(linear_ops examples/phase3/linear_ops.cu)
 add_cuda_example(conv2d_ops examples/phase3/conv2d_ops.cu)
 add_cuda_example(pooling_ops examples/phase3/pooling_ops.cu)
 add_cuda_example(loss_ops examples/phase3/loss_ops.cu)
+add_cuda_example(fused_ops_benchmark examples/phase3/fused_ops_benchmark.cu)
 add_cuda_example(autograd_topo examples/phase4/autograd_topo.cu)
 add_cuda_example(autograd_elementwise examples/phase4/autograd_elementwise.cu)
 add_cuda_example(optimizer_test examples/phase5/optimizer_test.cu)
