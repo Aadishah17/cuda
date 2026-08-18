@@ -1,0 +1,3 @@
+## 2025-05-18 - Non-Allocating Shape Check & Fast-Path Binary Elementwise Kernel
+**Learning:** Exception-driven shape compatibility checks (`try { broadcast_shapes(...) } catch (...)`) trigger dynamic `std::vector` heap allocations and expensive C++ stack unwinding. Additionally, generalized CUDA elementwise broadcasting kernels perform per-thread integer division (`/`) and modulo (`%`) operations, which incur high GPU cycle latencies.
+**Action:** Always prefer a non-allocating $O(\text{rank})$ `noexcept` loop for compatibility queries and provide a direct 1D indexing kernel fast-path when input tensor dimensions match.
