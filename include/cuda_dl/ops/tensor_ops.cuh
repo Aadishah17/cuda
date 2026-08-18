@@ -104,6 +104,29 @@ __device__ std::size_t broadcast_offset(
     return offset;
 }
 
+// Fast-path non-broadcasting elementwise kernel for identical-shaped tensors.
+// Avoids costly GPU thread integer division and modulo in coordinate mapping.
+template <BinaryOp Operation>
+static __global__ void binary_elementwise_kernel(
+    const float* lhs,
+    const float* rhs,
+    float* output,
+    const std::size_t element_count)
+{
+    const std::size_t index = (blockIdx.x * blockDim.x) + threadIdx.x;
+    if (index >= element_count) {
+        return;
+    }
+
+    if constexpr (Operation == BinaryOp::Add) {
+        output[index] = lhs[index] + rhs[index];
+    } else if constexpr (Operation == BinaryOp::Subtract) {
+        output[index] = lhs[index] - rhs[index];
+    } else {
+        output[index] = lhs[index] * rhs[index];
+    }
+}
+
 template <BinaryOp Operation>
 static __global__ void binary_broadcast_kernel(
     const float* lhs,
@@ -146,7 +169,10 @@ inline cuda_dl::core::DeviceTensor binary_elementwise(
         return binary_elementwise<Operation>(cast_lhs, cast_rhs, kernel_name, stream);
     }
 
-    const cuda_dl::core::TensorShape output_shape = cuda_dl::core::broadcast_shapes(lhs.shape(), rhs.shape());
+    const bool is_same_shape = (lhs.shape().dimensions() == rhs.shape().dimensions());
+    const cuda_dl::core::TensorShape output_shape = is_same_shape
+        ? lhs.shape()
+        : cuda_dl::core::broadcast_shapes(lhs.shape(), rhs.shape());
     const DType dtype = lhs.dtype();
 
     if (dtype == DType::Float32) {
@@ -155,18 +181,30 @@ inline cuda_dl::core::DeviceTensor binary_elementwise(
             return output;
         }
 
-        const detail::BroadcastConfig broadcast = detail::make_broadcast_config(
-            lhs.shape(),
-            rhs.shape(),
-            output.shape());
         const cuda_dl::core::LaunchConfig1D launch = cuda_dl::core::make_1d_launch_config(output.element_count());
 
-        detail::binary_broadcast_kernel<Operation><<<launch.blocks_per_grid, launch.threads_per_block, 0, stream>>>(
-            lhs.data<float>(),
-            rhs.data<float>(),
-            output.data<float>(),
-            output.element_count(),
-            broadcast);
+        if (is_same_shape) {
+            // Fast-path for non-broadcasting elementwise operations on identical shapes:
+            // Direct 1D index mapping bypasses host shape broadcasting metadata calculations
+            // and GPU thread integer division/modulo.
+            detail::binary_elementwise_kernel<Operation><<<launch.blocks_per_grid, launch.threads_per_block, 0, stream>>>(
+                lhs.data<float>(),
+                rhs.data<float>(),
+                output.data<float>(),
+                output.element_count());
+        } else {
+            const detail::BroadcastConfig broadcast = detail::make_broadcast_config(
+                lhs.shape(),
+                rhs.shape(),
+                output.shape());
+
+            detail::binary_broadcast_kernel<Operation><<<launch.blocks_per_grid, launch.threads_per_block, 0, stream>>>(
+                lhs.data<float>(),
+                rhs.data<float>(),
+                output.data<float>(),
+                output.element_count(),
+                broadcast);
+        }
 
         CUDADL_CUDA_CHECK_LAST_KERNEL(kernel_name);
         return output;

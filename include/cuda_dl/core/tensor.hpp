@@ -183,14 +183,28 @@ inline TensorShape broadcast_shapes(const TensorShape& lhs, const TensorShape& r
     return TensorShape(std::move(output_dimensions));
 }
 
+// Fast-path non-allocating, non-throwing check for tensor shape broadcast compatibility.
+// Avoids exception-driven control flow and heap vector allocations in broadcast_shapes.
 inline bool are_broadcast_compatible(const TensorShape& lhs, const TensorShape& rhs) noexcept
 {
-    try {
-        static_cast<void>(broadcast_shapes(lhs, rhs));
-        return true;
-    } catch (...) {
-        return false;
+    const auto& lhs_dimensions = lhs.dimensions();
+    const auto& rhs_dimensions = rhs.dimensions();
+    const std::size_t output_rank = std::max(lhs_dimensions.size(), rhs_dimensions.size());
+
+    for (std::size_t offset = 0; offset < output_rank; ++offset) {
+        const std::size_t lhs_axis_from_end = lhs_dimensions.size() > offset
+            ? lhs_dimensions[lhs_dimensions.size() - 1 - offset]
+            : 1;
+        const std::size_t rhs_axis_from_end = rhs_dimensions.size() > offset
+            ? rhs_dimensions[rhs_dimensions.size() - 1 - offset]
+            : 1;
+
+        if (lhs_axis_from_end != rhs_axis_from_end && lhs_axis_from_end != 1 && rhs_axis_from_end != 1) {
+            return false;
+        }
     }
+
+    return true;
 }
 
 class Tensor {
